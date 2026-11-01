@@ -33,3 +33,39 @@ export const absenceLabel = (list: DayAbsences) =>
 
 // A full day off (one full-day absence or two halves) blocks new bookings
 export const blocksBooking = (list: DayAbsences | undefined) => absenceDays(list) >= 1;
+
+// ── Vacation entitlement (Ferienanspruch) ──
+const isoDay = (y: number, m: number, d: number) =>
+  `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+// Entitlement of a year; pro rata (rounded to half days) in the year the
+// company started, none before it
+export function vacationEntitlement(year: number, daysPerYear: number, start = ''): number {
+  const sy = start ? Number(start.slice(0, 4)) : 0;
+  if (year < sy) return 0;
+  if (year > sy) return daysPerYear;
+  const first = new Date(year, 0, 1).getTime();
+  const total = (new Date(year + 1, 0, 1).getTime() - first) / 86400000;
+  const [, m, d] = start.split('-').map(Number);
+  const left = total - Math.round((new Date(year, m - 1, d).getTime() - first) / 86400000);
+  return Math.round((daysPerYear * left) / total * 2) / 2;
+}
+
+// Ferien on working days (Mon–Fri, half days 0.5) of a year from the company
+// start, split into days up to `today` (ISO) and planned days after it
+export function vacationTaken(off: Record<string, DayAbsences>, year: number, start = '', today = ''): { taken: number; planned: number } {
+  let taken = 0, planned = 0;
+  for (let m = 1; m <= 12; m++) {
+    const last = new Date(year, m, 0).getDate();
+    for (let d = 1; d <= last; d++) {
+      const wd = new Date(year, m - 1, d).getDay();
+      if (wd === 0 || wd === 6) continue;
+      const iso = isoDay(year, m, d);
+      if (start && iso < start) continue;
+      const n = (off[iso] ?? []).filter(a => a.type === 'ferien').reduce((s, a) => s + (a.half ? 0.5 : 1), 0);
+      if (!n) continue;
+      if (today && iso > today) planned += Math.min(1, n); else taken += Math.min(1, n);
+    }
+  }
+  return { taken, planned };
+}

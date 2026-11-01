@@ -31,11 +31,13 @@ export default function CompanyView() {
 
   // Kept as text while typing so decimals like "8.4" can be entered
   const [hoursStr, setHoursStr] = useState('');
+  const [vacationStr, setVacationStr] = useState('');
   const [kmRateStr, setKmRateStr] = useState('');
   const [allowanceStr, setAllowanceStr] = useState('');
   useEffect(() => {
     setF(company);
     setHoursStr(company.hoursPerDay != null ? String(company.hoursPerDay) : '');
+    setVacationStr(company.vacationDays != null ? String(company.vacationDays) : '');
     setKmRateStr(company.kmRate != null ? String(company.kmRate) : '');
     setAllowanceStr(company.expenseAllowance != null ? String(company.expenseAllowance) : '');
   }, [company]);
@@ -63,6 +65,7 @@ export default function CompanyView() {
     await setCompany({
       ...f,
       hoursPerDay: num(hoursStr),
+      vacationDays: num(vacationStr),
       kmRate: num(kmRateStr),
       expenseAllowance: num(allowanceStr),
       payee: payee.name.trim() || payee.iban.trim()
@@ -101,7 +104,7 @@ export default function CompanyView() {
         </div>
 
         <div className={`text-[10px] uppercase tracking-wider pt-2 ${isDark ? 'text-white/40' : 'text-black/40'}`}>Arbeitszeit</div>
-        <div className="grid grid-cols-2 gap-3 items-end">
+        <div className="grid grid-cols-3 gap-3 items-end">
           <div>
             <label className={`block text-[10px] uppercase tracking-wider mb-1 ${isDark ? 'text-white/40' : 'text-black/40'}`}>Firmenstart</label>
             <input type="date" value={f.startDate ?? ''}
@@ -111,10 +114,14 @@ export default function CompanyView() {
               }`} />
           </div>
           <Field label="Stunden pro Arbeitstag" value={hoursStr} onChange={setHoursStr} placeholder="8.4" isDark={isDark} />
+          <Field label="Ferientage pro Jahr" value={vacationStr} onChange={setVacationStr} placeholder="25" isDark={isDark} />
         </div>
         <p className={`text-[11px] -mt-2 ${isDark ? 'text-white/35' : 'text-black/35'}`}>
           Vor dem Firmenstart werden weder Soll-Arbeitszeit noch Umsatzziele gerechnet.
           Soll pro Arbeitstag (Mo–Fr); Ferien, Krank und Feiertage reduzieren das Soll.
+          Ende Jahr werden die bezogenen Ferien mit dem Anspruch verglichen: nicht bezogene Tage
+          kommen als Überzeit dazu, zu viel bezogene werden von der Überzeit abgezogen (Tage × Stunden pro Arbeitstag).
+          Im Startjahr gilt der Anspruch anteilig.
         </p>
 
         <div className={`text-[10px] uppercase tracking-wider pt-2 ${isDark ? 'text-white/40' : 'text-black/40'}`}>Spesen</div>

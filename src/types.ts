@@ -19,6 +19,7 @@ export interface Company {
   phone: string;
   hoursPerDay?: number; // target working hours per working day (Arbeitszeit)
   startDate?: string;   // ISO date the company started; nothing before it is evaluated
+  vacationDays?: number; // vacation entitlement per year in days; offset against the overtime at year end
   kmRate?: number;            // CHF per km for car trips (Spesen)
   expenseAllowance?: number;  // monthly lump-sum expense allowance (Pauschalspesen) in CHF
   expenseAllowanceFrom?: string; // "YYYY-MM" the allowance applies from

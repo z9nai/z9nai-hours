@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { TrendingUp, TrendingDown } from 'lucide-react';
+import { TrendingUp, TrendingDown, TreePalm } from 'lucide-react';
 import { useStore } from '../store';
 import { AbsenceType } from '../types';
 import { clientColorClasses } from '../colors';
 import { withInternal } from '../internal';
-import { ABSENCE_ORDER, ABSENCE_TYPES, absenceDays } from '../absences';
+import { ABSENCE_ORDER, ABSENCE_TYPES, absenceDays, vacationEntitlement, vacationTaken } from '../absences';
 import {
   Absences, BarSeries, LegendItem, MONTH_NAMES, MONTH_SHORT, MonthBar, MonthlyChart, Range, RangePicker, Theme, TipRow, Tooltip, YM,
   chartTheme, fmtDays, fmtIso, fmtYm, monthState, niceTicks, parseMins, rangeMonths, useWidth, workdays,
@@ -32,7 +32,12 @@ interface MonthInfo extends MonthBar {
   sollToDate: number;
   saldo: number | null; // Ist − Soll (bis heute); null for future months
   absent: Partial<Record<AbsenceType, number>>;
+  // December of a completed year: (vacation entitlement − Ferien taken) × hours per day
+  vacation: { entitled: number; taken: number; adj: number } | null;
 }
+
+// Saldo of a month including the year-end vacation offset
+const monthSaldo = (mi: MonthInfo) => (mi.saldo ?? 0) + (mi.vacation?.adj ?? 0);
 
 // ── Cumulative Saldo (Über-/Unterzeit) ──
 function SaldoChart({ months, theme, accent }: { months: MonthInfo[]; theme: Theme; accent: string }) {
@@ -47,7 +52,7 @@ function SaldoChart({ months, theme, accent }: { months: MonthInfo[]; theme: The
   let acc = 0;
   months.forEach(mi => {
     if (mi.saldo == null) { cum.push(null); return; }
-    acc += mi.saldo; cum.push(acc);
+    acc += monthSaldo(mi); cum.push(acc);
   });
   const vals = cum.filter((v): v is number => v != null);
   const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
@@ -114,6 +119,7 @@ function SaldoChart({ months, theme, accent }: { months: MonthInfo[]; theme: The
             <TipRow label="Ist" value={fmtH(mi.actual)} muted={muted} />
             <TipRow label="Soll" value={fmtH(mi.sollToDate)} muted={muted} />
             <TipRow label="Saldo Monat" value={fmtSigned(mi.saldo ?? 0)} />
+            {mi.vacation && <TipRow label={`Ferienabgleich ${mi.ym.y}`} value={fmtSigned(mi.vacation.adj)} />}
             <TipRow label="Saldo kumuliert" value={fmtSigned(cum[hover]!)} strong />
           </Tooltip>
         );
@@ -133,6 +139,8 @@ export default function WorktimeView() {
   const months = useMemo(() => rangeMonths(range, cy, cm, from), [range, cy, cm, from]);
   const stateOf = (ym: YM) => monthState(ym, cy, cm);
   const hpd = company.hoursPerDay ?? 0;
+  const vacDays = company.vacationDays;
+  const todayIso = `${cy}-${String(cm).padStart(2, '0')}-${String(today).padStart(2, '0')}`;
 
   // clientId → hours per month (aligned to `months`), tagged with the range
   // it was computed for so a range switch never mixes old and new arrays
@@ -182,11 +190,18 @@ export default function WorktimeView() {
     const soll = hpd * wd;
     const sollToDate = state === 'current' ? hpd * wdElapsed : soll;
     const beforeStart = !!start && `${ym.y}-${String(ym.m).padStart(2, '0')}-31` < start;
+    let vacation: MonthInfo['vacation'] = null;
+    if (ym.m === 12 && state === 'past' && hpd > 0 && vacDays != null && !beforeStart) {
+      const entitled = vacationEntitlement(ym.y, vacDays, start);
+      const { taken } = vacationTaken(off, ym.y, start);
+      vacation = { entitled, taken, adj: (entitled - taken) * hpd };
+    }
     return {
       ym, state, actual, target: soll, workdays: wd, sollToDate,
       saldo: state === 'future' || hpd <= 0 || beforeStart ? null : actual - sollToDate,
       forecast: state === 'current' && wdElapsed > 0 ? actual / pace : null,
       absent: absentByType(off, ym),
+      vacation,
     };
   });
 
@@ -194,7 +209,8 @@ export default function WorktimeView() {
   const elapsed = monthInfos.filter(m => m.state !== 'future');
   const rangeIst = elapsed.reduce((s, m) => s + m.actual, 0);
   const rangeSoll = elapsed.reduce((s, m) => s + m.sollToDate, 0);
-  const rangeSaldo = rangeIst - rangeSoll;
+  const rangeVacAdj = elapsed.reduce((s, m) => s + (m.vacation?.adj ?? 0), 0);
+  const rangeSaldo = rangeIst - rangeSoll + rangeVacAdj;
   const rangeLabel = elapsed.length > 0 ? `${fmtYm(elapsed[0].ym)} – ${fmtYm(elapsed[elapsed.length - 1].ym)}` : '';
   const absentRange: Partial<Record<AbsenceType, number>> = {};
   for (const mi of monthInfos) for (const t of ABSENCE_ORDER) {
@@ -263,7 +279,10 @@ export default function WorktimeView() {
           <div className={`text-xl font-semibold mt-1 ${hpd > 0 ? saldoCls(rangeSaldo) : strong}`}>
             {hpd > 0 ? fmtSigned(rangeSaldo) : '—'}
           </div>
-          <div className={`text-[11px] mt-0.5 ${muted}`}>Ist {fmtH(rangeIst)} · Soll {fmtH(rangeSoll)}</div>
+          <div className={`text-[11px] mt-0.5 ${muted}`}>
+            Ist {fmtH(rangeIst)} · Soll {fmtH(rangeSoll)}
+            {rangeVacAdj !== 0 && <> · Ferien {fmtSigned(rangeVacAdj)}</>}
+          </div>
           <div className={`text-[11px] mt-2 ${muted}`}>
             {hpd > 0 ? (rangeSaldo >= -0.05 ? 'Überzeit (bis heute)' : 'Unterzeit (bis heute)') : ''}
           </div>
@@ -285,6 +304,44 @@ export default function WorktimeView() {
           </div>
         </div>
       </div>
+
+      {/* ── Vacation of the current year ── */}
+      {vacDays != null && (() => {
+        const entitled = vacationEntitlement(cy, vacDays, start);
+        const { taken, planned } = vacationTaken(off, cy, start, todayIso);
+        const open = entitled - taken - planned;
+        const pct = (v: number) => `${entitled > 0 ? Math.min(v / entitled, 1) * 100 : 0}%`;
+        const cfg = ABSENCE_TYPES.ferien;
+        return (
+          <div className={`rounded-xl border ${border} px-4 py-3 mb-6`}>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className={`flex items-center gap-1.5 text-[10px] uppercase tracking-widest ${muted}`}>
+                <TreePalm size={12} className={isDark ? cfg.text : cfg.textLight} /> Ferien {cy}
+              </div>
+              <div className={`text-[11px] ${muted}`}>
+                Anspruch {fmtDays(entitled)} T.{start.startsWith(String(cy)) && entitled !== vacDays ? ' (anteilig)' : ''}
+              </div>
+            </div>
+            <div className={`flex h-1.5 rounded-full overflow-hidden mt-3 ${isDark ? 'bg-white/8' : 'bg-black/8'}`}>
+              <div className="h-full" style={{ width: pct(taken), background: accent }} />
+              <div className="h-full" style={{ width: pct(planned), background: accent, opacity: 0.35 }} />
+            </div>
+            <div className="flex items-center justify-between flex-wrap gap-x-4 gap-y-1 mt-2 text-xs">
+              <span className={soft}>
+                <span className={`font-semibold ${strong}`}>{fmtDays(taken)}</span> bezogen
+                {planned > 0 && <> · <span className={`font-semibold ${strong}`}>{fmtDays(planned)}</span> geplant</>}
+                {' · '}<span className={`font-semibold ${open < 0 ? statusWarn : strong}`}>{fmtDays(Math.abs(open))}</span>
+                {open < 0 ? ' zu viel' : ' offen'}
+              </span>
+              {hpd > 0 && (
+                <span className={muted}>
+                  Abgleich Ende Jahr <span className={`font-medium ${saldoCls(open * hpd)}`}>{fmtSigned(open * hpd)}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ── Monthly hours ── */}
       <div className={`rounded-xl border ${border} mb-6`}>
@@ -338,9 +395,13 @@ export default function WorktimeView() {
               let acc = 0;
               return monthInfos.map(mi => {
                 if (mi.saldo != null) acc += mi.saldo;
+                const accMonth = acc;
+                if (mi.vacation) acc += mi.vacation.adj;
                 const absent = ABSENCE_ORDER.filter(t => mi.absent[t]);
+                const cfgF = ABSENCE_TYPES.ferien;
                 return (
-                  <tr key={`${mi.ym.y}-${mi.ym.m}`} className={`border-t ${border} ${mi.state === 'future' ? 'opacity-40' : ''}`}>
+                  <React.Fragment key={`${mi.ym.y}-${mi.ym.m}`}>
+                  <tr className={`border-t ${border} ${mi.state === 'future' ? 'opacity-40' : ''}`}>
                     <td className={`px-4 py-2 text-xs ${mi.state === 'current' ? `font-semibold ${strong}` : soft}`}>
                       {MONTH_NAMES[mi.ym.m - 1]} {mi.ym.y}
                     </td>
@@ -366,10 +427,25 @@ export default function WorktimeView() {
                     <td className={`px-2 py-2 text-xs text-right tabular-nums ${mi.saldo != null ? saldoCls(mi.saldo) : muted}`}>
                       {mi.saldo != null ? fmtSigned(mi.saldo) : '—'}
                     </td>
-                    <td className={`px-4 py-2 text-xs text-right tabular-nums font-medium ${mi.saldo != null ? saldoCls(acc) : muted}`}>
-                      {mi.saldo != null ? fmtSigned(acc) : '—'}
+                    <td className={`px-4 py-2 text-xs text-right tabular-nums font-medium ${mi.saldo != null ? saldoCls(accMonth) : muted}`}>
+                      {mi.saldo != null ? fmtSigned(accMonth) : '—'}
                     </td>
                   </tr>
+                  {mi.vacation && (
+                    <tr className={`border-t ${border} ${isDark ? 'bg-white/2' : 'bg-black/2'}`}>
+                      <td className={`px-4 py-2 text-xs ${soft}`}>Ferienabgleich {mi.ym.y}</td>
+                      <td />
+                      <td className="px-2 py-2 text-xs" colSpan={3}>
+                        <span className={`flex items-center gap-1 tabular-nums ${soft}`}>
+                          <TreePalm size={11} className={isDark ? cfgF.text : cfgF.textLight} />
+                          {fmtDays(mi.vacation.taken)} von {fmtDays(mi.vacation.entitled)} Tagen bezogen
+                        </span>
+                      </td>
+                      <td className={`px-2 py-2 text-xs text-right tabular-nums ${saldoCls(mi.vacation.adj)}`}>{fmtSigned(mi.vacation.adj)}</td>
+                      <td className={`px-4 py-2 text-xs text-right tabular-nums font-medium ${saldoCls(acc)}`}>{fmtSigned(acc)}</td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               });
             })()}
@@ -377,6 +453,7 @@ export default function WorktimeView() {
         </table>
         <div className={`px-4 py-2 border-t ${border} text-[10px] ${muted}`}>
           Soll = Stunden pro Arbeitstag × Arbeitstage (Mo–Fr) ohne Ferien, Krank und Feiertage; im laufenden Monat bis heute.
+          {vacDays != null && hpd > 0 && ' Nach Dezember wird die Differenz zwischen Ferienanspruch und bezogenen Ferien mit dem Saldo verrechnet.'}
           {start && ` Gezählt ab Firmenstart ${fmtIso(start)}.`}
         </div>
       </div>
