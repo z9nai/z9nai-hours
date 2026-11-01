@@ -3,7 +3,7 @@ import { TrendingUp, TrendingDown, TreePalm } from 'lucide-react';
 import { useStore } from '../store';
 import { AbsenceType } from '../types';
 import { clientColorClasses } from '../colors';
-import { withInternal } from '../internal';
+import { INTERNAL_ID, withInternal } from '../internal';
 import { ABSENCE_ORDER, ABSENCE_TYPES, absenceDays, vacationEntitlement, vacationTaken } from '../absences';
 import {
   Absences, BarSeries, LegendItem, MONTH_NAMES, MONTH_SHORT, MonthBar, MonthlyChart, Range, RangePicker, Theme, TipRow, Tooltip, YM,
@@ -13,6 +13,10 @@ import {
 const fmtH = (h: number) => `${h.toLocaleString('de-CH', { maximumFractionDigits: 1 })} h`;
 const fmtSigned = (h: number) => `${h > 0.05 ? '+' : h < -0.05 ? '−' : ''}${fmtH(Math.abs(h))}`;
 const fmtAxisH = (v: number) => `${Math.round(v)}`;
+
+// Remembered per browser: hide non-billable (Intern) hours
+const LS_HIDE_INTERNAL = 'worktime.hideInternal';
+const readHideInternal = () => { try { return localStorage.getItem(LS_HIDE_INTERNAL) === '1'; } catch { return false; } };
 
 // Absent working days (Mon–Fri) per type in a month
 function absentByType(off: Absences, { y, m }: YM): Partial<Record<AbsenceType, number>> {
@@ -135,6 +139,11 @@ export default function WorktimeView() {
   const [range, setRange] = useState<Range>('6');
   const start = company.startDate ?? ''; // nothing before the company start counts
   const [from, setFrom] = useState(start ? start.slice(0, 7) : `${cy}-01`);
+  const [hideInternal, setHideInternal] = useState(readHideInternal);
+  const toggleHideInternal = (v: boolean) => {
+    setHideInternal(v);
+    try { localStorage.setItem(LS_HIDE_INTERNAL, v ? '1' : '0'); } catch { /* storage unavailable */ }
+  };
 
   const months = useMemo(() => rangeMonths(range, cy, cm, from), [range, cy, cm, from]);
   const stateOf = (ym: YM) => monthState(ym, cy, cm);
@@ -170,6 +179,7 @@ export default function WorktimeView() {
   // Fixed client order, non-billable "Intern" after the clients; bookings
   // without a known client are grouped last
   const allClients = withInternal(clients);
+  const hasInternal = (hours[INTERNAL_ID] ?? []).some(v => v > 0);
   const unknownIds = Object.keys(hours).filter(id => !allClients.some(c => c.id === id));
   const series: BarSeries[] = [
     ...allClients.map(c => ({ id: c.id, name: c.name, color: c.color, values: hours[c.id] ?? [] })),
@@ -177,7 +187,7 @@ export default function WorktimeView() {
       id: '__none', name: 'Ohne Kunde', color: '',
       values: months.map((_, i) => unknownIds.reduce((sum, id) => sum + hours[id][i], 0)),
     }] : []),
-  ].filter(s => s.values.some(v => v > 0));
+  ].filter(s => s.values.some(v => v > 0) && !(hideInternal && s.id === INTERNAL_ID));
 
   const wdTotal = workdays(cy, cm, off, undefined, start);
   const wdElapsed = workdays(cy, cm, off, today, start);
@@ -240,7 +250,14 @@ export default function WorktimeView() {
         <h2 className={`text-sm font-semibold uppercase tracking-widest ${isDark ? 'text-white/50' : 'text-black/50'}`}>
           Arbeitszeit
         </h2>
-        <RangePicker range={range} setRange={setRange} from={from} setFrom={setFrom} cy={cy} isDark={isDark} />
+        <div className="flex items-center gap-4 flex-wrap">
+          <label className={`flex items-center gap-2 text-xs cursor-pointer ${isDark ? 'text-white/70' : 'text-black/70'}`}>
+            <input type="checkbox" checked={hideInternal} onChange={e => toggleHideInternal(e.target.checked)}
+              className="accent-blue-500" />
+            Nicht verrechenbare ausblenden
+          </label>
+          <RangePicker range={range} setRange={setRange} from={from} setFrom={setFrom} cy={cy} isDark={isDark} />
+        </div>
       </div>
 
       {hpd <= 0 && (
@@ -455,6 +472,7 @@ export default function WorktimeView() {
           Soll = Stunden pro Arbeitstag × Arbeitstage (Mo–Fr) ohne Ferien, Krank und Feiertage; im laufenden Monat bis heute.
           {vacDays != null && hpd > 0 && ' Nach Dezember wird die Differenz zwischen Ferienanspruch und bezogenen Ferien mit dem Saldo verrechnet.'}
           {start && ` Gezählt ab Firmenstart ${fmtIso(start)}.`}
+          {hideInternal && hasInternal && ' Nicht verrechenbare Stunden (Intern) sind ausgeblendet und zählen nicht zum Ist.'}
         </div>
       </div>
     </div>
