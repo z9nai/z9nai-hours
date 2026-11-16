@@ -176,6 +176,38 @@ export default function WorktimeView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [months, entries, readMonthEntries, start]);
 
+  // Hours per month since the company start (or January without one),
+  // independent of the chosen range: basis of the net balance in the Ferien card
+  const sinceMonths = useMemo(() => {
+    let y = start ? Number(start.slice(0, 4)) : cy, m = start ? Number(start.slice(5, 7)) : 1;
+    const out: YM[] = [];
+    while ((y < cy || (y === cy && m <= cm)) && out.length < 240) {
+      out.push({ y, m });
+      if (++m > 12) { m = 1; y++; }
+    }
+    return out;
+  }, [start, cy, cm]);
+  const sinceKey = sinceMonths.map(ym => `${ym.y}-${ym.m}`).join(',');
+  const [since, setSince] = useState<{ key: string; data: { all: number; internal: number }[] } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const out = sinceMonths.map(() => ({ all: 0, internal: 0 }));
+      for (let i = 0; i < sinceMonths.length; i++) {
+        const es = await readMonthEntries(sinceMonths[i].y, sinceMonths[i].m);
+        for (const e of es) {
+          if (e.date < start) continue;
+          const h = (parseMins(e.endTime) - parseMins(e.startTime)) / 60;
+          out[i].all += h;
+          if (e.clientId === INTERNAL_ID) out[i].internal += h;
+        }
+      }
+      if (!cancelled) setSince({ key: sinceKey, data: out });
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sinceKey, entries, readMonthEntries, start]);
+
   // Fixed client order, non-billable "Intern" after the clients; bookings
   // without a known client are grouped last
   const allClients = withInternal(clients);
@@ -214,6 +246,19 @@ export default function WorktimeView() {
       vacation,
     };
   });
+
+  // Overtime since the company start up to today, incl. the vacation offsets
+  // of completed years; null while loading
+  const totalSaldo = since?.key !== sinceKey || hpd <= 0 ? null : sinceMonths.reduce((sum, ym, i) => {
+    const isCur = ym.y === cy && ym.m === cm;
+    const ist = since.data[i].all - (hideInternal ? since.data[i].internal : 0);
+    const soll = hpd * (isCur ? wdElapsed : workdays(ym.y, ym.m, off, undefined, start));
+    let adj = 0;
+    if (ym.m === 12 && !isCur && vacDays != null) {
+      adj = (vacationEntitlement(ym.y, vacDays, start) - vacationTaken(off, ym.y, start).taken) * hpd;
+    }
+    return sum + ist - soll + adj;
+  }, 0);
 
   const cur = monthInfos.find(m => m.state === 'current');
   const elapsed = monthInfos.filter(m => m.state !== 'future');
@@ -356,6 +401,24 @@ export default function WorktimeView() {
                 </span>
               )}
             </div>
+            {hpd > 0 && (
+              <div className={`flex items-center justify-between flex-wrap gap-x-4 gap-y-1 mt-2.5 pt-2.5 border-t ${border} text-xs`}>
+                <span className={soft}>
+                  Überzeit{sinceMonths.length > 0 && ` seit ${fmtYm(sinceMonths[0])}`}{' '}
+                  <span className={`font-medium tabular-nums ${totalSaldo == null ? muted : saldoCls(totalSaldo)}`}>
+                    {totalSaldo == null ? '…' : fmtSigned(totalSaldo)}
+                  </span>
+                  {' · '}Ferienabgleich{' '}
+                  <span className={`font-medium tabular-nums ${saldoCls(open * hpd)}`}>{fmtSigned(open * hpd)}</span>
+                </span>
+                <span className={muted} title="Überzeit bis heute plus Ferienabgleich Ende Jahr (inkl. geplanter Ferien)">
+                  Netto{' '}
+                  <span className={`font-semibold tabular-nums ${totalSaldo == null ? muted : saldoCls(totalSaldo + open * hpd)}`}>
+                    {totalSaldo == null ? '…' : fmtSigned(totalSaldo + open * hpd)}
+                  </span>
+                </span>
+              </div>
+            )}
           </div>
         );
       })()}
