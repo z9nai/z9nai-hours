@@ -4,7 +4,7 @@ import { AbsenceType, TimeEntry } from '../types';
 import { useStore } from '../store';
 import { clientColorClasses } from '../colors';
 import { withInternal } from '../internal';
-import { ABSENCE_ORDER, ABSENCE_TYPES, DayAbsences, absenceLabel, blocksBooking } from '../absences';
+import { ABSENCE_ORDER, ABSENCE_TYPES, DayAbsences, absenceDays, absenceLabel, blocksBooking } from '../absences';
 
 const HOUR_START = 5;
 const HOUR_END = 23;
@@ -99,7 +99,7 @@ const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
 // ── Absence menu: Ferien / Krank / Feiertag, a full day or up to two halves ──
 function AbsenceMenu({ value, hasEntries, onChange, onClose, isDark }: {
   value: DayAbsences;
-  hasEntries: boolean; // a full day off (also 2× ½) is not possible on a day with bookings
+  hasEntries: boolean; // a full day of Ferien / Krank (also 2× ½) is not possible on a day with bookings
   onChange: (list: DayAbsences | null) => void;
   onClose: () => void;
   isDark: boolean;
@@ -122,8 +122,11 @@ function AbsenceMenu({ value, hasEntries, onChange, onClose, isDark }: {
     if (isHalf(t)) onChange(halves.filter(a => a.type !== t));
     else onChange([...halves, { type: t, half: true }]);
   };
+  // A day with bookings takes no absence that would block booking (Feiertag never does)
+  const clash = (list: DayAbsences) => hasEntries && blocksBooking(list);
+  const fullDisabled = (t: AbsenceType) => clash([{ type: t }]);
   // Adding a half to an existing half makes a full day: same rules as "Ganz"
-  const halfDisabled = (t: AbsenceType) => !isHalf(t) && (halves.length >= 2 || (halves.length === 1 && hasEntries));
+  const halfDisabled = (t: AbsenceType) => !isHalf(t) && (halves.length >= 2 || clash([...halves, { type: t, half: true }]));
 
   const chip = (active: boolean) => `text-[10px] px-2 py-0.5 rounded border transition-colors disabled:opacity-30 disabled:pointer-events-none ${
     active
@@ -142,8 +145,8 @@ function AbsenceMenu({ value, hasEntries, onChange, onClose, isDark }: {
           <div key={t} className="flex items-center gap-2 px-1.5 py-1">
             <Icon size={12} className={isDark ? cfg.text : cfg.textLight} />
             <span className={`flex-1 text-xs ${isDark ? 'text-white/80' : 'text-black/80'}`}>{cfg.label}</span>
-            <span title={hasEntries ? 'Tag hat bereits Buchungen' : undefined}>
-              <button className={chip(isFull(t))} disabled={hasEntries}
+            <span title={fullDisabled(t) ? 'Tag hat bereits Buchungen' : undefined}>
+              <button className={chip(isFull(t))} disabled={fullDisabled(t)}
                 onClick={() => { onChange([{ type: t }]); onClose(); }}>Ganz</button>
             </span>
             <span title={halfDisabled(t) && hasEntries ? 'Tag hat bereits Buchungen' : undefined}>
@@ -154,8 +157,8 @@ function AbsenceMenu({ value, hasEntries, onChange, onClose, isDark }: {
       })}
       <div className={`px-1.5 pt-1 text-[10px] leading-snug ${isDark ? 'text-white/35' : 'text-black/40'}`}>
         {hasEntries
-          ? 'Ganzer Tag (auch 2× ½) nicht möglich – es gibt bereits Buchungen.'
-          : 'Zwei halbe Tage ergeben einen ganzen – dann ist keine Buchung mehr möglich.'}
+          ? 'Ganzer Tag Ferien / Krank (auch 2× ½) nicht möglich – es gibt bereits Buchungen. Feiertag geht immer.'
+          : 'Ein ganzer Tag Ferien / Krank (auch 2× ½) sperrt Buchungen. Am Feiertag bleibt Buchen möglich – die Stunden zählen als Überzeit.'}
       </div>
       {value.length > 0 && (
         <button onClick={() => { onChange(null); onClose(); }}
@@ -587,7 +590,7 @@ export default function Calendar({ onSelect, onEditEntry, selectedId }: Props) {
                   <div className="absolute inset-0 pointer-events-none"
                     style={{
                       // single half day: lighter; two halves: their stripes alternate
-                      opacity: blocked ? 1 : 0.5,
+                      opacity: absenceDays(dayAbs) >= 1 ? 1 : 0.5,
                       backgroundImage: stripes.length > 1
                         ? `repeating-linear-gradient(45deg, ${stripes[0]} 0 6px, transparent 6px 14px, ${stripes[1]} 14px 20px, transparent 20px 28px)`
                         : `repeating-linear-gradient(45deg, ${stripes[0]} 0 6px, transparent 6px 14px)`,

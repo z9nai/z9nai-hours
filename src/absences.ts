@@ -31,8 +31,11 @@ export const absenceDays = (list: DayAbsences | undefined) =>
 export const absenceLabel = (list: DayAbsences) =>
   list.map(a => `${ABSENCE_TYPES[a.type].label}${a.half ? ' ½' : ''}`).join(' + ');
 
-// A full day off (one full-day absence or two halves) blocks new bookings
-export const blocksBooking = (list: DayAbsences | undefined) => absenceDays(list) >= 1;
+// A full day of Ferien / Krank (one full-day absence or two halves) blocks new
+// bookings. A Feiertag never does: clients without that holiday still get
+// worked for, and as it lowers the Soll those hours end up as overtime.
+export const blocksBooking = (list: DayAbsences | undefined) =>
+  absenceDays((list ?? []).filter(a => a.type !== 'feiertag')) >= 1;
 
 // ── Vacation entitlement (Ferienanspruch) ──
 const isoDay = (y: number, m: number, d: number) =>
