@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Lock, QrCode, Settings2, Undo2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Landmark, Lock, QrCode, Settings2, Undo2, X } from 'lucide-react';
 import { useStore } from '../store';
-import { PayrollMonth, PayrollRates } from '../types';
+import { PayrollAccounts, PayrollMonth, PayrollRates } from '../types';
 import { PayrollCalc, bvgMonthly, calcMonth, isPayrollPaid, ratesFor, sumCalcs } from '../payroll';
 import { allowanceFor, expenseAmount, fmtChf } from '../expenses';
 import { monthLabel } from '../expenseExport';
 import PayoutQrDialog from './PayoutQrDialog';
+import PayrollBexioDialog from './PayrollBexioDialog';
+import { ACCOUNT_LABELS, DEFAULT_PAYROLL_ACCOUNTS, payrollAccounts } from '../payrollBooking';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -25,12 +27,13 @@ export default function PayrollView() {
   const [year, setYear] = useState(now.getFullYear());
   const [panel, setPanel] = useState<Panel>(null);
   const [qrYm, setQrYm] = useState<string | null>(null);
+  const [bexioYm, setBexioYm] = useState<string | null>(null);
 
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${pad(i + 1)}`);
   const calcs = useMemo(() => months.map(ym => calcMonth(payrollData, ym)), [payrollData, year]); // eslint-disable-line react-hooks/exhaustive-deps
   const h1 = sumCalcs(calcs.slice(0, 6)), h2 = sumCalcs(calcs.slice(6)), total = sumCalcs(calcs);
   const rates = ratesFor(payrollData, year);
-  const showKtg = rates.ktg > 0 || total.ktg > 0;
+  const showKtg = total.ktg > 0;
   const showBonus = total.bonus > 0;
   const showTax = total.withholdingTax > 0;
   const showAdvance = total.advance > 0;
@@ -54,6 +57,7 @@ export default function PayrollView() {
     const m = payrollData.months[ym];
     if (!m) return;
     if (m.paidAt) {
+      if (m.bexio) { alert(`Lohn ${monthLabel(ym)} ist in bexio gebucht. Zuerst die Buchung in bexio löschen und hier über das bexio-Symbol «Storno prüfen».`); return; }
       if (!confirm(`Auszahlung Lohn ${monthLabel(ym)} aufheben? Der Monat wird wieder bearbeitbar.`)) return;
       setPayrollData(d => ({ ...d, months: { ...d.months, [ym]: { ...m, paidAt: undefined } } }));
     } else {
@@ -63,17 +67,17 @@ export default function PayrollView() {
     }
   };
 
-  // Columns of the monthly table (some only when used)
+  // Columns of the monthly table; all but gross and net only when the year has a value
   const cols: { key: keyof PayrollCalc; label: string; show: boolean; bold?: boolean }[] = [
     { key: 'gross', label: 'Brutto', show: true },
     { key: 'bonus', label: 'Bonus', show: showBonus },
-    { key: 'ahv', label: 'AHV', show: true },
-    { key: 'alv', label: 'ALV', show: true },
-    { key: 'nbu', label: 'NBU', show: true },
+    { key: 'ahv', label: 'AHV', show: total.ahv > 0 },
+    { key: 'alv', label: 'ALV', show: total.alv > 0 },
+    { key: 'nbu', label: 'Unfall', show: total.nbu > 0 },
     { key: 'ktg', label: 'KTG', show: showKtg },
-    { key: 'bvg', label: 'BVG', show: true },
-    { key: 'deductions', label: 'Abzüge', show: true },
-    { key: 'allowance', label: 'Kinderz.', show: true },
+    { key: 'bvg', label: 'BVG', show: total.bvg > 0 },
+    { key: 'deductions', label: 'Abzüge', show: total.deductions > 0 },
+    { key: 'allowance', label: 'Kinderz.', show: total.allowance > 0 },
     { key: 'withholdingTax', label: 'QSt', show: showTax },
     { key: 'net', label: 'Netto', show: true, bold: true },
     { key: 'advance', label: 'à-cto', show: showAdvance },
@@ -109,6 +113,10 @@ export default function PayrollView() {
         <td className="px-1 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
           <button className={iconBtn} disabled={c.payout <= 0} onClick={() => setQrYm(c.ym)} title="QR-Code für die Lohnzahlung (E-Banking)">
             <QrCode size={12} />
+          </button>
+          <button className={`${iconBtn} ${m?.bexio ? 'text-sky-500' : ''}`} disabled={empty} onClick={() => setBexioYm(c.ym)}
+            title={m?.bexio ? `In bexio gebucht am ${fmtDate(m.bexio.bookedAt)}${m.bexio.refNr ? ` (${m.bexio.refNr})` : ''}` : 'In bexio buchen (Vorschau)'}>
+            <Landmark size={12} />
           </button>
           <button className={iconBtn} disabled={empty} onClick={() => togglePaid(c.ym)}
             title={paidAt ? 'Auszahlung aufheben' : 'Als ausbezahlt markieren'}>
@@ -196,9 +204,10 @@ export default function PayrollView() {
                     ['ALV', total.agAlv, `${rates.agAlv} %`],
                     ['FAK', total.fak, `${rates.fak} %`],
                     ['Verwaltungskosten', total.vk, `${rates.vk} % der AHV`],
-                    ['BU', total.bu, `${rates.bu} %`],
+                    ['Unfall', total.bu, `${rates.bu} %`],
                     ['KTG', total.agKtg, `${rates.agKtg} %`],
-                    ['BVG', total.agBvg, `${rates.bvgEmployer} %`],
+                    ['BVG Sparbeitrag', total.agBvg, `${rates.bvgEmployer} %`],
+                    ['BVG Risikoprämie', total.agBvgRisk, `${fmtChf(rates.bvgRiskEmployer)} / Jahr`],
                   ] as const).map(([label, v, rate]) => (
                     <tr key={label} className={`border-t ${border}`}>
                       <td className="py-1">{label}</td>
@@ -215,7 +224,7 @@ export default function PayrollView() {
                 </tbody>
               </table>
               {(rates.fak === 0 || rates.vk === 0 || rates.bu === 0) && (
-                <p className="text-[11px] text-amber-500 mt-2">FAK, Verwaltungskosten und BU noch ohne Satz – unter «Sätze {year}» gemäss Ausgleichskasse / Police erfassen.</p>
+                <p className="text-[11px] text-amber-500 mt-2">FAK, Verwaltungskosten und Unfall noch ohne Satz – unter «Sätze {year}» gemäss Ausgleichskasse / Police erfassen.</p>
               )}
             </div>
 
@@ -252,6 +261,8 @@ export default function PayrollView() {
             : <MonthForm key={editing!} ym={editing!} onClose={() => setPanel(null)} />}
         </div>
       )}
+
+      {bexioYm && <PayrollBexioDialog ym={bexioYm} onClose={() => setBexioYm(null)} />}
 
       {qrYm && (
         <PayoutQrDialog
@@ -327,7 +338,7 @@ function MonthForm({ ym, onClose }: { ym: string; onClose: () => void }) {
   const draft: PayrollMonth = {
     gross: parseNum(f.gross), bonus: parseNum(f.bonus) || undefined, children: Math.round(parseNum(f.children)) || undefined,
     withholdingTax: parseNum(f.withholdingTax) || undefined, advance: parseNum(f.advance) || undefined,
-    ...(existing?.paidAt ? { paidAt: existing.paidAt } : {}),
+    ...(existing?.paidAt ? { paidAt: existing.paidAt } : {}), ...(existing?.bexio ? { bexio: existing.bexio } : {}),
   };
   const invalid = Object.values(f).some(v => Number.isNaN(parseNum(v)));
   const c = calcMonth(payrollData, ym, draft);
@@ -376,7 +387,7 @@ function MonthForm({ ym, onClose }: { ym: string; onClose: () => void }) {
           {line('AHV-pflichtiger Lohn', c.base, '', true)}
           {line('AHV/IV/EO', c.ahv, '− ')}
           {line('ALV', c.alv, '− ')}
-          {line('NBU', c.nbu, '− ')}
+          {c.nbu > 0 && line('Unfall', c.nbu, '− ')}
           {c.ktg > 0 && line('KTG', c.ktg, '− ')}
           {line('BVG', c.bvg, '− ')}
           {c.allowance > 0 && line('Kinderzulagen', c.allowance, '+ ')}
@@ -392,9 +403,10 @@ function MonthForm({ ym, onClose }: { ym: string; onClose: () => void }) {
           {line('ALV', c.agAlv)}
           {c.fak > 0 && line('FAK', c.fak)}
           {c.vk > 0 && line('Verwaltungskosten', c.vk)}
-          {c.bu > 0 && line('BU', c.bu)}
+          {c.bu > 0 && line('Unfall', c.bu)}
           {c.agKtg > 0 && line('KTG', c.agKtg)}
-          {line('BVG', c.agBvg)}
+          {line('BVG Sparbeitrag', c.agBvg)}
+          {c.agBvgRisk > 0 && line('BVG Risikoprämie', c.agBvgRisk)}
           {line('Total Arbeitgeber', c.employer, '', true)}
           {line('Lohnkosten', c.cost, '', true)}
         </div>
@@ -422,11 +434,14 @@ function RatesForm({ year, onClose }: { year: number; onClose: () => void }) {
   const parsed = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, parseNum(v)])) as unknown as PayrollRates;
   const invalid = Object.values(parsed).some(v => Number.isNaN(v) || v < 0);
   const bvg = bvgMonthly(parsed);
+  const [acc, setAcc] = useState<PayrollAccounts>(() => payrollAccounts(payrollData));
   const inherited = !payrollData.rates[year];
 
   const save = () => {
     if (invalid) return;
-    setPayrollData(d => ({ ...d, employee: { name: emp.name.trim(), ahvNr: emp.ahvNr.trim() }, rates: { ...d.rates, [year]: parsed } }));
+    setPayrollData(d => ({ ...d, employee: { name: emp.name.trim(), ahvNr: emp.ahvNr.trim() }, rates: { ...d.rates, [year]: parsed },
+      accounts: Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, v.trim()])) as unknown as PayrollAccounts,
+    }));
     onClose();
   };
   const section = (title: string) => <div className={`text-[10px] uppercase tracking-wider pt-2 ${t.muted}`}>{title}</div>;
@@ -450,7 +465,7 @@ function RatesForm({ year, onClose }: { year: number; onClose: () => void }) {
         <div className="grid grid-cols-2 gap-2">
           <NumField label="AHV/IV/EO" value={f.ahv} onChange={set('ahv')} />
           <NumField label="ALV" value={f.alv} onChange={set('alv')} />
-          <NumField label="NBU" value={f.nbu} onChange={set('nbu')} />
+          <NumField label="Unfall" value={f.nbu} onChange={set('nbu')} />
           <NumField label="KTG" value={f.ktg} onChange={set('ktg')} />
         </div>
 
@@ -460,9 +475,11 @@ function RatesForm({ year, onClose }: { year: number; onClose: () => void }) {
           <NumField label="Koordinationsabzug" value={f.bvgCoordination} onChange={set('bvgCoordination')} />
           <NumField label="Arbeitnehmer %" value={f.bvgEmployee} onChange={set('bvgEmployee')} />
           <NumField label="Arbeitgeber %" value={f.bvgEmployer} onChange={set('bvgEmployer')} />
+          <NumField label="Risikoprämie AG / Jahr" value={f.bvgRiskEmployer} onChange={set('bvgRiskEmployer')} />
         </div>
         <div className={`text-[11px] ${t.muted}`}>
-          Versicherter Lohn {fmtChf(bvg.insured)} · pro Monat AN {fmtChf(bvg.employee)} / AG {fmtChf(bvg.employer)}
+          Versicherter Lohn {fmtChf(bvg.insured)} · Sparbeitrag pro Monat AN {fmtChf(bvg.employee)} / AG {fmtChf(bvg.employer)}.
+          Risikoprämie inkl. Verwaltungskosten gemäss Police: trägt die Firma allein, kein Lohnabzug.
         </div>
 
         {section('Beiträge Arbeitgeber (%)')}
@@ -471,15 +488,31 @@ function RatesForm({ year, onClose }: { year: number; onClose: () => void }) {
           <NumField label="ALV" value={f.agAlv} onChange={set('agAlv')} />
           <NumField label="FAK" value={f.fak} onChange={set('fak')} />
           <NumField label="Verwaltungskosten" value={f.vk} onChange={set('vk')} />
-          <NumField label="BU" value={f.bu} onChange={set('bu')} />
+          <NumField label="Unfall" value={f.bu} onChange={set('bu')} />
           <NumField label="KTG" value={f.agKtg} onChange={set('agKtg')} />
         </div>
-        <div className={`text-[11px] ${t.muted}`}>Verwaltungskosten in % der AHV-Beiträge (AN + AG).</div>
+        <div className={`text-[11px] ${t.muted}`}>
+          Verwaltungskosten in % der AHV-Beiträge (AN + AG). Trägt die Firma die Unfallversicherung ganz, den Abzug «Unfall» beim Arbeitnehmer auf 0 setzen.
+        </div>
 
         {section('Weitere')}
         <div className="grid grid-cols-2 gap-2">
           <NumField label="ALV/UVG-Höchstlohn" value={f.alvCeiling} onChange={set('alvCeiling')} />
           <NumField label="Kinderzulage / Kind" value={f.childAllowance} onChange={set('childAllowance')} />
+        </div>
+
+        {section('Konten bexio (Lohnbuchung, alle Jahre)')}
+        <div className="grid grid-cols-2 gap-2">
+          {(Object.keys(ACCOUNT_LABELS) as (keyof PayrollAccounts)[]).map(k => (
+            <div key={k}>
+              <label className={t.label}>{ACCOUNT_LABELS[k]}</label>
+              <input value={acc[k]} onChange={e => setAcc(p => ({ ...p, [k]: e.target.value }))}
+                placeholder={DEFAULT_PAYROLL_ACCOUNTS[k] || '–'} className={t.field} />
+            </div>
+          ))}
+        </div>
+        <div className={`text-[11px] ${t.muted}`}>
+          Leeres Konto: Arbeitgeberbeiträge dafür werden nicht gebucht. Ein Lohnabzug ohne Konto verhindert die Buchung.
         </div>
         {invalid && <div className="text-red-400 text-[11px]">Bitte gültige, positive Zahlen eingeben.</div>}
       </div>

@@ -470,7 +470,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const text = await (await (await dir.getFileHandle('payroll.json')).getFile()).text();
       const pd = text.trim() ? JSON.parse(text) as PayrollData : EMPTY_PAYROLL;
       if (typeof pd.months !== 'object' || pd.months == null) throw new Error('Datei hat kein gültiges "months"-Feld');
-      const norm = { employee: pd.employee ?? EMPTY_PAYROLL.employee, rates: pd.rates ?? {}, months: pd.months };
+      const norm: PayrollData = { employee: pd.employee ?? EMPTY_PAYROLL.employee, rates: pd.rates ?? {}, months: pd.months, ...(pd.accounts ? { accounts: pd.accounts } : {}) };
       payrollRef.current = norm;
       setPayrollDataState(norm);
       payrollReadableRef.current = true;
@@ -708,7 +708,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const setPayrollData = useCallback((fn: (d: PayrollData) => PayrollData) => {
     const next = fn(payrollRef.current);
     const sortKeys = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
-    const sorted: PayrollData = { employee: next.employee, rates: sortKeys(next.rates), months: sortKeys(next.months) };
+    const sorted: PayrollData = { employee: next.employee, rates: sortKeys(next.rates), months: sortKeys(next.months), ...(next.accounts ? { accounts: next.accounts } : {}) };
     payrollRef.current = sorted;
     setPayrollDataState(sorted);
     const dir = dirRef.current;

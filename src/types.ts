@@ -149,6 +149,7 @@ export interface PayrollRates {
   bvgCoordination: number;
   bvgEmployee: number;  // % of the insured salary
   bvgEmployer: number;  // % of the insured salary
+  bvgRiskEmployer: number; // CHF per year: risk premium incl. admin costs per policy, paid by the employer alone
   // employer contributions in % of the AHV salary
   agAhv: number;
   agAlv: number;
@@ -167,10 +168,36 @@ export interface PayrollMonth {
   withholdingTax?: number; // Quellensteuer (deduction)
   advance?: number;        // à-conto already paid out (reduces the payout)
   paidAt?: string;         // ISO date the payout was made; locks the month
+  bexio?: PayrollBooking;  // booked in bexio; booking again only after it was removed there
+}
+
+export interface PayrollBooking {
+  bookedAt: string;        // ISO date
+  entryId: number;         // bexio manual entry id (one group entry per month)
+  refNr?: string;
+  base: number;            // gross salary booked
+  payout: number;          // bank total booked
+}
+
+// bexio account numbers for the salary booking; an empty one means "not booked"
+export interface PayrollAccounts {
+  salary: string;      // Lohnaufwand
+  agAhv: string;       // employer AHV/IV/EO/ALV + admin costs
+  agFak: string;
+  agBvg: string;       // employer BVG (savings share + risk)
+  agAccident: string;  // employer accident insurance
+  agKtg: string;
+  kkAhv: string;       // current account AHV/IV/EO/ALV
+  kkBvg: string;       // current account pension fund
+  kkFak: string;       // current account FAK (incl. child allowances)
+  kkAccident: string;  // current account accident insurance
+  kkKtg: string;       // current account Krankentaggeld
+  bank: string;        // payout: bank account, or a transit account matched by the bank reconciliation
 }
 
 export interface PayrollData {
   employee: { name: string; ahvNr: string };
   rates: Record<string, PayrollRates>;   // "YYYY" → rates of that year
   months: Record<string, PayrollMonth>;  // "YYYY-MM" → month
+  accounts?: Partial<PayrollAccounts>;   // bexio accounts for the salary booking
 }

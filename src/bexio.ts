@@ -229,3 +229,39 @@ export async function checkSetup(company: Company): Promise<string> {
   }
   return `Verbunden – ${[...new Set(names)].join(' · ')}${expiry}`;
 }
+
+// ── Payroll ──────────────────────────────────────────────────────────────────
+export interface BookingLine { debit: string; credit: string; amount: number; text: string }
+
+// One group entry (several one-line bookings under one reference number): bexio
+// creates all lines or none. Nothing is sent if an account cannot be resolved.
+export async function bookLines(date: string, lines: BookingLine[], onStep: (msg: string) => void): Promise<{ entryId: number; refNr?: string }> {
+  if (lines.length === 0 || lines.some(l => !(l.amount > 0))) throw new BexioError('Nichts zu buchen');
+  onStep('Konten und Währung laden…');
+  const [accounts, currency, refNr] = await Promise.all([loadAccounts(), chfId(), nextRefNr()]);
+  const entries = lines.map(l => ({
+    debit_account_id: accountId(accounts, l.debit, 'Soll'), credit_account_id: accountId(accounts, l.credit, 'Haben'),
+    amount: l.amount, description: l.text.slice(0, 255), currency_id: currency, currency_factor: 1,
+  }));
+
+  onStep('Buchung erstellen…');
+  const created = await call<CreatedEntry>('/3.0/accounting/manual_entries', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: entries.length === 1 ? 'manual_single_entry' : 'manual_group_entry',
+      date, ...(refNr ? { reference_nr: refNr } : {}), entries,
+    }),
+  });
+  if (typeof created?.id !== 'number') throw new BexioError('bexio hat keine Buchungs-ID zurückgegeben – bitte in bexio prüfen, ob die Buchung erstellt wurde');
+  return { entryId: created.id, refNr: created.reference_nr ?? refNr };
+}
+
+// Whether a manual entry still exists in bexio (after deleting it there, booking again is allowed)
+export async function manualEntryExists(entryId: number): Promise<boolean> {
+  for (let offset = 0; offset < 50_000; offset += 500) {
+    const list = await call<CreatedEntry[]>(`/3.0/accounting/manual_entries?limit=500&offset=${offset}`);
+    if (list.some(x => x.id === entryId)) return true;
+    if (list.length < 500) return false;
+  }
+  throw new BexioError('Zu viele Buchungen in bexio, um die Buchung zu suchen');
+}

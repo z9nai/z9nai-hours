@@ -2,7 +2,7 @@ import { PayrollData, PayrollMonth, PayrollRates } from './types';
 
 export const DEFAULT_RATES: PayrollRates = {
   ahv: 5.3, alv: 1.1, nbu: 1.725, ktg: 0,
-  bvgSalary: 0, bvgCoordination: 26460, bvgEmployee: 12.5, bvgEmployer: 12.5,
+  bvgSalary: 0, bvgCoordination: 26460, bvgEmployee: 12.5, bvgEmployer: 12.5, bvgRiskEmployer: 0,
   agAhv: 5.3, agAlv: 1.1, fak: 0, vk: 0, bu: 0, agKtg: 0,
   alvCeiling: 148200, childAllowance: 280,
 };
@@ -41,6 +41,7 @@ export interface PayrollCalc {
   payout: number;      // to transfer
   // employer
   agAhv: number; agAlv: number; fak: number; vk: number; bu: number; agKtg: number; agBvg: number;
+  agBvgRisk: number;   // BVG risk premium (employer only), monthly share of the annual amount
   employer: number;    // total employer contributions
   cost: number;        // gross + employer contributions
 }
@@ -62,17 +63,18 @@ export function calcMonth(data: PayrollData, ym: string, m: PayrollMonth | undef
 
   const agAhv = pct(base, r.agAhv), agAlv = pct(capped, r.agAlv), fak = pct(base, r.fak);
   const vk = round05((ahv + agAhv) * r.vk / 100), bu = pct(capped, r.bu), agKtg = pct(base, r.agKtg);
-  const employer = round2(agAhv + agAlv + fak + vk + bu + agKtg + bvg.employer);
+  const agBvgRisk = base > 0 ? round05(r.bvgRiskEmployer / 12) : 0;
+  const employer = round2(agAhv + agAlv + fak + vk + bu + agKtg + bvg.employer + agBvgRisk);
 
   return {
     ym, gross, bonus, base, capped, ahv, alv, nbu, ktg, bvg: bvg.employee, deductions, allowance, withholdingTax,
     net, advance, payout: round2(net - advance),
-    agAhv, agAlv, fak, vk, bu, agKtg, agBvg: bvg.employer, employer, cost: round2(base + employer),
+    agAhv, agAlv, fak, vk, bu, agKtg, agBvg: bvg.employer, agBvgRisk, employer, cost: round2(base + employer),
   };
 }
 
 const NUM_KEYS = ['gross', 'bonus', 'base', 'ahv', 'alv', 'nbu', 'ktg', 'bvg', 'deductions', 'allowance', 'withholdingTax',
-  'net', 'advance', 'payout', 'agAhv', 'agAlv', 'fak', 'vk', 'bu', 'agKtg', 'agBvg', 'employer', 'cost'] as const;
+  'net', 'advance', 'payout', 'agAhv', 'agAlv', 'fak', 'vk', 'bu', 'agKtg', 'agBvg', 'agBvgRisk', 'employer', 'cost'] as const;
 export type PayrollSum = Record<(typeof NUM_KEYS)[number], number>;
 
 export function sumCalcs(list: PayrollCalc[]): PayrollSum {
