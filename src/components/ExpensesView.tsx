@@ -25,7 +25,7 @@ const fmtDay = (iso: string) => {
   return `${wd} ${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
 };
 const parseNum = (s: string) => {
-  const t = s.trim().replace(/['’\s]/g, '').replace(',', '.');
+  const t = s.trim().replace(/['’\s]/g, '').replace(/[−–—]/g, '-').replace(',', '.'); // typographic minus → "-"
   return t === '' ? NaN : Number(t);
 };
 const baseName = (p: string) => p.split('/').pop() ?? p;
@@ -443,7 +443,7 @@ function ExpenseForm({
     date: !/^\d{4}-\d{2}-\d{2}$/.test(f.date),
     purpose: !f.purpose.trim(),
     km: f.kind === 'auto' && !(km > 0),
-    amount: f.kind !== 'auto' && !(amount > 0),
+    amount: f.kind !== 'auto' && !(amount !== 0 && Number.isFinite(amount)), // negative = paying back too much reimbursed
     art: f.kind === 'other' && !f.art.trim(),
   };
   const ok = !Object.values(invalid).some(Boolean);
