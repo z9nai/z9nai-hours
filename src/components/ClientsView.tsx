@@ -139,13 +139,26 @@ function ClientForm({ initial, onSave, onCancel, isDark }: {
           onChange={v => setF(p => ({ ...p, extraField: { enabled: p.extraField?.enabled ?? false, label: v } }))}
           placeholder="z.B. Ticket-Nr." isDark={isDark} />
       </div>
-      <label className={`flex items-center gap-2 text-xs cursor-pointer ${isDark ? 'text-white/70' : 'text-black/70'}`}>
-        <input type="checkbox"
-          checked={f.descriptionRequired ?? false}
-          onChange={e => setF(p => ({ ...p, descriptionRequired: e.target.checked || undefined }))}
-          className="accent-blue-500" />
-        Beschreibung ist Pflichtfeld
-      </label>
+      <div className={`text-[10px] uppercase tracking-wider pt-1 ${labelCls}`}>Pflichtfelder für Einträge</div>
+      <div className="flex gap-6">
+        <label className={`flex items-center gap-2 text-xs cursor-pointer ${isDark ? 'text-white/70' : 'text-black/70'}`}>
+          <input type="checkbox"
+            checked={f.projectRequired !== false}
+            onChange={e => setF(p => ({ ...p, projectRequired: e.target.checked ? undefined : false }))}
+            className="accent-blue-500" />
+          Projekt
+        </label>
+        <label className={`flex items-center gap-2 text-xs cursor-pointer ${isDark ? 'text-white/70' : 'text-black/70'}`}>
+          <input type="checkbox"
+            checked={f.descriptionRequired ?? false}
+            onChange={e => setF(p => ({ ...p, descriptionRequired: e.target.checked || undefined }))}
+            className="accent-blue-500" />
+          Beschreibung
+        </label>
+      </div>
+      <p className={`text-[10px] -mt-1 ${labelCls}`}>
+        Fehlt ein Pflichtfeld, ist der Eintrag im Kalender rot umrandet und der Dialog lässt sich erst schliessen, wenn es ausgefüllt ist.
+      </p>
 
       <div className={`text-[10px] uppercase tracking-wider pt-1 ${labelCls}`}>Ansprechperson</div>
       <div className="grid grid-cols-3 gap-3">

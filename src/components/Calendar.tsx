@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Check, CalendarOff, CalendarPlus } from 'lucide-react';
 import { AbsenceType, TimeEntry } from '../types';
+import { missingFields } from '../required';
 import { useStore } from '../store';
 import { clientColorClasses } from '../colors';
 import { withInternal } from '../internal';
@@ -185,15 +186,21 @@ interface Props {
   onSelect: (entry: PanelEntry) => void;
   onEditEntry: (entry: TimeEntry) => void;
   selectedId: string | null;
+  locked: boolean;           // the open entry lacks required fields: stay on its week
+  canLeave: () => boolean;   // false (and the dialog is nudged) while locked
 }
 
-export default function Calendar({ onSelect, onEditEntry, selectedId }: Props) {
+export default function Calendar({ onSelect, onEditEntry, selectedId, locked, canLeave }: Props) {
   const { entries, isDark, clients: realClients, addEntry, updateEntry, showMonths, absences, setAbsence } = useStore();
   const clients = useMemo(() => withInternal(realClients), [realClients]);
   const [absenceMenu, setAbsenceMenu] = useState<string | null>(null); // ISO date with open menu
   const closeAbsenceMenu = useCallback(() => setAbsenceMenu(null), []);
   const [weekOffset, setWeekOffset] = useState(0);
   const days = getWeekDays(weekOffset);
+  // Switching the week by hand: refused while the open entry lacks required fields
+  const goWeek = (next: (w: number) => number) => { if (canLeave()) setWeekOffset(next); };
+  const lockedTitle = locked ? 'Erst die Pflichtfelder des offenen Eintrags ausfüllen' : undefined;
+  const lockedCls = locked ? ' opacity-30 cursor-not-allowed' : '';
 
   // Tell the store which months the visible week spans (one or two); it loads
   // them and stores every entry in the file of its own month.
@@ -483,13 +490,13 @@ export default function Calendar({ onSelect, onEditEntry, selectedId }: Props) {
       {/* ── Header nav ── */}
       <div className={`flex items-center gap-4 px-4 py-2 border-b ${border} ${headerBg} flex-shrink-0`}>
         <button
-          onClick={() => setWeekOffset(w => w - 1)}
-          className={`p-1 rounded hover:bg-white/10 transition-colors ${isDark ? 'text-white/60 hover:text-white' : 'text-black/50 hover:text-black'}`}
+          onClick={() => goWeek(w => w - 1)} title={lockedTitle}
+          className={`p-1 rounded hover:bg-white/10 transition-colors ${isDark ? 'text-white/60 hover:text-white' : 'text-black/50 hover:text-black'}${lockedCls}`}
         ><ChevronLeft size={16} /></button>
         <span className={`text-xs font-semibold tracking-widest uppercase ${isDark ? 'text-white/50' : 'text-black/50'}`}>{monthYear}</span>
         <button
-          onClick={() => setWeekOffset(w => w + 1)}
-          className={`p-1 rounded hover:bg-white/10 transition-colors ${isDark ? 'text-white/60 hover:text-white' : 'text-black/50 hover:text-black'}`}
+          onClick={() => goWeek(w => w + 1)} title={lockedTitle}
+          className={`p-1 rounded hover:bg-white/10 transition-colors ${isDark ? 'text-white/60 hover:text-white' : 'text-black/50 hover:text-black'}${lockedCls}`}
         ><ChevronRight size={16} /></button>
         {weekMins > 0 && (
           <span className={`ml-auto text-[11px] tabular-nums font-medium ${isDark ? 'text-white/40' : 'text-black/40'}`}>
@@ -497,8 +504,8 @@ export default function Calendar({ onSelect, onEditEntry, selectedId }: Props) {
           </span>
         )}
         <button
-          onClick={() => setWeekOffset(0)}
-          className={`${weekMins > 0 ? '' : 'ml-auto '}text-[10px] px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-white/15 text-white/40 hover:border-white/30 hover:text-white/70' : 'border-black/15 text-black/40 hover:border-black/30 hover:text-black/70'}`}
+          onClick={() => goWeek(() => 0)} title={lockedTitle}
+          className={`${weekMins > 0 ? '' : 'ml-auto '}text-[10px] px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-white/15 text-white/40 hover:border-white/30 hover:text-white/70' : 'border-black/15 text-black/40 hover:border-black/30 hover:text-black/70'}${lockedCls}`}
         >Heute</button>
         <button
           onClick={newForToday} disabled={todayBlocked}
@@ -652,7 +659,7 @@ export default function Calendar({ onSelect, onEditEntry, selectedId }: Props) {
                   const isSelected = entry.id === selectedId;
                   const active     = isEntryActive(entry.id);
                   const justCopied = copiedId === entry.id;
-                  const descMissing = !!client?.descriptionRequired && !entry.description.trim();
+                  const incomplete = missingFields(entry, client).length > 0;
 
                   return (
                     <div
@@ -660,7 +667,7 @@ export default function Calendar({ onSelect, onEditEntry, selectedId }: Props) {
                       data-entry-id={entry.id}
                       className={`absolute left-0.5 right-0.5 rounded border text-[10px] overflow-hidden
                         ${color}
-                        ${isSelected ? 'ring-1 ring-white/60' : descMissing ? 'ring-2 ring-red-500' : ''}
+                        ${incomplete ? 'ring-2 ring-red-500' : isSelected ? 'ring-1 ring-white/60' : ''}
                         ${active ? 'opacity-95 shadow-lg z-10' : 'opacity-80 hover:opacity-100'}`}
                       style={{ top, height }}
                     >

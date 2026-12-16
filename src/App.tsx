@@ -1,10 +1,11 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { Sun, Moon, FolderOpen, Clock, Users, Building2, BarChart2, Settings, TrendingUp, Timer, Wallet, Banknote } from 'lucide-react';
 import { useStore } from './store';
 import { TimeEntry } from './types';
 import Calendar from './components/Calendar';
 import EntryPopover from './components/EntryPanel';
 import { blocksBooking } from './absences';
+import { missingFields } from './required';
 import ClientsView from './components/ClientsView';
 import CompanyView from './components/CompanyView';
 import ReportsView from './components/ReportsView';
@@ -23,14 +24,34 @@ function genId() {
 }
 
 export default function App() {
-  const { isDark, toggleTheme, dirHandle, savedHandleAvailable, pickDirectory, reconnectDirectory, clients, addEntry, ioError, absences } = useStore();
-  const [view, setView] = useState<View>('calendar');
+  const { isDark, toggleTheme, dirHandle, savedHandleAvailable, pickDirectory, reconnectDirectory, clients, entries, addEntry, ioError, absences } = useStore();
+  const [view, setViewRaw] = useState<View>('calendar');
   const [panelEntry, setPanelEntry] = useState<TimeEntry | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [nudge, setNudge] = useState(0); // blocked attempts to leave the open entry
+
+  // The open entry may only be left once its client's required fields are filled in
+  // (a deleted entry, no longer in the store, may always be left)
+  const live = panelEntry && entries.find(e => e.id === panelEntry.id);
+  const missing = live ? missingFields(live, clients.find(c => c.id === live.clientId)) : [];
+  const canLeave = () => {
+    if (missing.length === 0) return true;
+    setNudge(n => n + 1);
+    return false;
+  };
+
+  const openPanel = (entry: TimeEntry | null) => {
+    setSelectedId(entry?.id ?? null);
+    setPanelEntry(entry);
+    setNudge(0);
+  };
+
+  const setView = (v: View) => { if (canLeave()) setViewRaw(v); };
 
   // Drag selection (or "Neuer Eintrag") creates the entry immediately — auto-save
   const handleSelect = (sel: PanelEntry) => {
     if (blocksBooking(absences[sel.date])) return; // full-day absence: no bookings
+    if (!canLeave()) return;
     const entry: TimeEntry = {
       id: genId(),
       clientId: sel.clientId ?? (clients[0]?.id ?? ''),
@@ -41,19 +62,18 @@ export default function App() {
       description: sel.description ?? '',
     };
     addEntry(entry);
-    setSelectedId(entry.id);
-    setPanelEntry(entry);
+    openPanel(entry);
   };
 
   const handleEditEntry = (entry: TimeEntry) => {
-    setSelectedId(entry.id);
-    setPanelEntry(entry);
+    if (entry.id === panelEntry?.id || !canLeave()) return;
+    openPanel(entry);
   };
 
-  const handleClosePanel = useCallback(() => {
-    setPanelEntry(null);
-    setSelectedId(null);
-  }, []);
+  // force: the entry was just deleted
+  const handleClosePanel = (force?: boolean) => {
+    if (force || canLeave()) openPanel(null);
+  };
 
   const bg = isDark ? 'bg-[#0e0f11]' : 'bg-[#f5f4f0]';
   const border = isDark ? 'border-white/8' : 'border-black/8';
@@ -150,9 +170,10 @@ export default function App() {
         {view === 'calendar' ? (
           <>
             <div className="flex-1 overflow-hidden">
-              <Calendar onSelect={handleSelect} onEditEntry={handleEditEntry} selectedId={selectedId} />
+              <Calendar onSelect={handleSelect} onEditEntry={handleEditEntry} selectedId={selectedId}
+                locked={missing.length > 0} canLeave={canLeave} />
             </div>
-            {panelEntry && <EntryPopover key={panelEntry.id} entry={panelEntry} onClose={handleClosePanel} />}
+            {panelEntry && <EntryPopover key={panelEntry.id} entry={panelEntry} onClose={handleClosePanel} missing={nudge > 0 ? missing : []} nudge={nudge} />}
           </>
         ) : view === 'clients' ? (
           <div className="flex-1 overflow-y-auto">

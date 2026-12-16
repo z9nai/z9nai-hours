@@ -4,10 +4,13 @@ import { TimeEntry } from '../types';
 import { useStore } from '../store';
 import { absenceLabel, blocksBooking } from '../absences';
 import { INTERNAL_ID } from '../internal';
+import { descriptionRequired, projectRequired } from '../required';
 
 interface Props {
   entry: TimeEntry;
-  onClose: () => void;
+  onClose: (force?: boolean) => void; // refused while required fields are missing, unless forced
+  missing: string[];                  // required fields left empty, once leaving was refused
+  nudge: number;                      // count of refused attempts to leave
 }
 
 const TIMES: string[] = [];
@@ -74,7 +77,7 @@ type PopPos = { left: number; top: number; arrowY: number; side: 'right' | 'left
  * The block is found via its data-entry-id; the dialog follows it on drag,
  * resize, scrolling and window resize, and hides while the block is out of view.
  */
-export default function EntryPopover({ entry, onClose }: Props) {
+export default function EntryPopover({ entry, onClose, missing, nudge }: Props) {
   const { isDark } = useStore();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<PopPos | null>(null);
@@ -128,11 +131,20 @@ export default function EntryPopover({ entry, onClose }: Props) {
     };
   }, [onClose]);
 
+  // Shake the dialog on every refused attempt to leave it
+  useEffect(() => {
+    if (nudge > 0) ref.current?.animate(
+      [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' },
+       { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }],
+      { duration: 300 });
+  }, [nudge]);
+
+  const blocked = missing.length > 0;
   const panelCls = isDark
-    ? 'bg-[#1c1d22] border-white/12 shadow-[0_8px_32px_rgba(0,0,0,0.6)]'
-    : 'bg-white border-black/10 shadow-[0_8px_32px_rgba(0,0,0,0.15)]';
+    ? `bg-[#1c1d22] shadow-[0_8px_32px_rgba(0,0,0,0.6)] ${blocked ? 'border-red-500/70' : 'border-white/12'}`
+    : `bg-white shadow-[0_8px_32px_rgba(0,0,0,0.15)] ${blocked ? 'border-red-500/70' : 'border-black/10'}`;
   const arrowBg = isDark ? '#1c1d22' : '#ffffff';
-  const arrowBorder = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.10)';
+  const arrowBorder = blocked ? 'rgba(239,68,68,0.7)' : isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.10)';
   const toRight = pos?.side !== 'left';
 
   return (
@@ -149,21 +161,21 @@ export default function EntryPopover({ entry, onClose }: Props) {
         [toRight ? 'left' : 'right']: -6,
         width: 10, height: 10,
         background: arrowBg,
-        border: `1px solid ${arrowBorder}`,
-        borderRight: toRight ? 'none' : undefined,
-        borderTop:   toRight ? 'none' : undefined,
-        borderLeft:  toRight ? undefined : 'none',
-        borderBottom: toRight ? undefined : 'none',
+        // separate sides only: a shorthand next to them breaks when the colour changes
+        borderRight:  toRight ? 'none' : `1px solid ${arrowBorder}`,
+        borderTop:    toRight ? 'none' : `1px solid ${arrowBorder}`,
+        borderLeft:   toRight ? `1px solid ${arrowBorder}` : 'none',
+        borderBottom: toRight ? `1px solid ${arrowBorder}` : 'none',
         transform: 'rotate(45deg)',
       }} />
       <div className="flex flex-col min-h-0 rounded-xl overflow-hidden">
-        <EntryForm entry={entry} onClose={onClose} />
+        <EntryForm entry={entry} onClose={onClose} missing={missing} />
       </div>
     </div>
   );
 }
 
-function EntryForm({ entry, onClose }: { entry: TimeEntry; onClose: () => void }) {
+function EntryForm({ entry, onClose, missing }: { entry: TimeEntry; onClose: (force?: boolean) => void; missing: string[] }) {
   const { clients, entries, projects, extras, projectExtras, updateEntry, deleteEntry, touchProject, touchExtra, isDark, absences } = useStore();
   const [dateBlocked, setDateBlocked] = useState<string | null>(null); // label of the absence that blocked a date change
 
@@ -254,14 +266,17 @@ function EntryForm({ entry, onClose }: { entry: TimeEntry; onClose: () => void }
 
   const remove = () => {
     deleteEntry(entry.id);
-    onClose();
+    onClose(true);
   };
 
   const inputCls = isDark
     ? 'bg-white/5 border-white/10 text-white placeholder-white/20 focus:border-white/30'
     : 'bg-black/5 border-black/10 text-black placeholder-black/20 focus:border-black/30';
   const labelCls = isDark ? 'text-white/40' : 'text-black/40';
-  const descRequired = !!clients.find(c => c.id === form.clientId)?.descriptionRequired;
+  const client = clients.find(c => c.id === form.clientId);
+  const projRequired = projectRequired(client);
+  const projMissing  = projRequired && !form.project.trim();
+  const descRequired = descriptionRequired(client);
   const descMissing  = descRequired && !form.description.trim();
 
   return (
@@ -271,7 +286,7 @@ function EntryForm({ entry, onClose }: { entry: TimeEntry; onClose: () => void }
         <span className={`text-xs font-semibold uppercase tracking-widest ${isDark ? 'text-white/50' : 'text-black/50'}`}>
           Eintrag
         </span>
-        <button onClick={onClose} className={`p-1 rounded transition-colors ${isDark ? 'text-white/30 hover:text-white/70' : 'text-black/30 hover:text-black/70'}`}>
+        <button onClick={() => onClose()} className={`p-1 rounded transition-colors ${isDark ? 'text-white/30 hover:text-white/70' : 'text-black/30 hover:text-black/70'}`}>
           <X size={14} />
         </button>
       </div>
@@ -338,15 +353,15 @@ function EntryForm({ entry, onClose }: { entry: TimeEntry; onClose: () => void }
           </select>
         </div>
 
-        {/* Project (required) */}
+        {/* Project (required unless the client turns it off) */}
         <div>
           <label className={`block text-[10px] uppercase tracking-wider mb-1 ${labelCls}`}>
-            Projekt <span className={form.project.trim() ? '' : 'text-red-400'}>*</span>
+            Projekt {projRequired && <span className={projMissing ? 'text-red-400' : ''}>*</span>}
           </label>
           <ProjectInput value={form.project} onChange={v => set('project', v)}
             onCommit={commitProject}
             suggestions={knownProjects} isDark={isDark}
-            inputCls={form.project.trim() ? inputCls : `${inputCls} !border-red-400/60`} />
+            inputCls={projMissing ? `${inputCls} !border-red-400/60` : inputCls} />
         </div>
 
         {/* Configurable extra field of the selected client (optional) */}
@@ -379,9 +394,15 @@ function EntryForm({ entry, onClose }: { entry: TimeEntry; onClose: () => void }
 
       {/* Actions */}
       <div className={`px-4 py-3 border-t flex items-center justify-between ${isDark ? 'border-white/8' : 'border-black/8'}`}>
-        <span className={`text-[10px] ${isDark ? 'text-white/25' : 'text-black/25'}`}>
-          Änderungen werden automatisch gespeichert
-        </span>
+        {missing.length > 0 ? (
+          <span className="text-[10px] text-red-400">
+            Pflichtfeld fehlt: {missing.join(', ')}
+          </span>
+        ) : (
+          <span className={`text-[10px] ${isDark ? 'text-white/25' : 'text-black/25'}`}>
+            Änderungen werden automatisch gespeichert
+          </span>
+        )}
         <button onClick={remove} title="Eintrag löschen"
           className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded border transition-colors ${
             isDark ? 'border-white/15 text-white/40 hover:border-red-400/50 hover:text-red-400' : 'border-black/15 text-black/40 hover:border-red-500/50 hover:text-red-500'
