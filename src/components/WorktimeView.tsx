@@ -139,13 +139,14 @@ export default function WorktimeView() {
   const [range, setRange] = useState<Range>('6');
   const start = company.startDate ?? ''; // nothing before the company start counts
   const [from, setFrom] = useState(start ? start.slice(0, 7) : `${cy}-01`);
+  const [to, setTo] = useState(`${cy}-${String(cm).padStart(2, '0')}`);
   const [hideInternal, setHideInternal] = useState(readHideInternal);
   const toggleHideInternal = (v: boolean) => {
     setHideInternal(v);
     try { localStorage.setItem(LS_HIDE_INTERNAL, v ? '1' : '0'); } catch { /* storage unavailable */ }
   };
 
-  const months = useMemo(() => rangeMonths(range, cy, cm, from), [range, cy, cm, from]);
+  const months = useMemo(() => rangeMonths(range, cy, cm, from, to), [range, cy, cm, from, to]);
   const stateOf = (ym: YM) => monthState(ym, cy, cm);
   const hpd = company.hoursPerDay ?? 0;
   const vacDays = company.vacationDays;
@@ -301,7 +302,7 @@ export default function WorktimeView() {
               className="accent-blue-500" />
             Nicht verrechenbare ausblenden
           </label>
-          <RangePicker range={range} setRange={setRange} from={from} setFrom={setFrom} cy={cy} isDark={isDark} />
+          <RangePicker range={range} setRange={setRange} from={from} setFrom={setFrom} to={to} setTo={setTo} cy={cy} isDark={isDark} />
         </div>
       </div>
 
@@ -530,6 +531,51 @@ export default function WorktimeView() {
               });
             })()}
           </tbody>
+          {elapsed.length > 0 && (() => {
+            // Total over the selected months up to today (future months don't count)
+            const totWd = elapsed.reduce((s, mi) => s + (mi.state === 'current' ? wdElapsed : mi.workdays), 0);
+            const totAbsent: Partial<Record<AbsenceType, number>> = {};
+            for (const mi of elapsed) for (const t of ABSENCE_ORDER) {
+              if (mi.absent[t]) totAbsent[t] = (totAbsent[t] ?? 0) + mi.absent[t]!;
+            }
+            const absent = ABSENCE_ORDER.filter(t => totAbsent[t]);
+            const hasSaldo = elapsed.some(mi => mi.saldo != null);
+            const totSaldo = elapsed.reduce((s, mi) => s + (mi.saldo ?? 0), 0);
+            const totAcc = totSaldo + rangeVacAdj;
+            return (
+              <tfoot>
+                <tr className={`border-t-2 ${border} font-semibold ${isDark ? 'bg-white/2' : 'bg-black/2'}`}>
+                  <td className={`px-4 py-2 text-xs ${strong}`}>
+                    Total{elapsed.length < monthInfos.length ? ' bis heute' : ''}
+                  </td>
+                  <td className={`px-2 py-2 text-xs text-right tabular-nums ${strong}`}>{fmtDays(totWd)}</td>
+                  <td className="px-2 py-2 text-xs">
+                    <span className="flex items-center gap-2">
+                      {absent.length === 0 && <span className={muted}>—</span>}
+                      {absent.map(t => {
+                        const cfg = ABSENCE_TYPES[t];
+                        const Icon = cfg.icon;
+                        return (
+                          <span key={t} className={`flex items-center gap-0.5 tabular-nums ${strong}`} title={cfg.label}>
+                            <Icon size={11} className={isDark ? cfg.text : cfg.textLight} />{fmtDays(totAbsent[t]!)}
+                          </span>
+                        );
+                      })}
+                    </span>
+                  </td>
+                  <td className={`px-2 py-2 text-xs text-right tabular-nums ${strong}`}>{hpd > 0 ? fmtH(rangeSoll) : '—'}</td>
+                  <td className={`px-2 py-2 text-xs text-right tabular-nums ${strong}`}>{fmtH(rangeIst)}</td>
+                  <td className={`px-2 py-2 text-xs text-right tabular-nums ${hasSaldo ? saldoCls(totSaldo) : muted}`}>
+                    {hasSaldo ? fmtSigned(totSaldo) : '—'}
+                  </td>
+                  <td className={`px-4 py-2 text-xs text-right tabular-nums ${hasSaldo ? saldoCls(totAcc) : muted}`}
+                    title={rangeVacAdj !== 0 ? 'inkl. Ferienabgleich' : undefined}>
+                    {hasSaldo ? fmtSigned(totAcc) : '—'}
+                  </td>
+                </tr>
+              </tfoot>
+            );
+          })()}
         </table>
         <div className={`px-4 py-2 border-t ${border} text-[10px] ${muted}`}>
           Soll = Stunden pro Arbeitstag × Arbeitstage (Mo–Fr) ohne Ferien, Krank und Feiertage; im laufenden Monat bis heute.

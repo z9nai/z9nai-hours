@@ -43,20 +43,24 @@ const RANGES: { key: Range; label: string }[] = [
 const MAX_MONTHS = 36;
 
 // "3 Monate" etc. end with the current month; "Jahr" is Jan–Dez of the current
-// year; "Ab" runs from the chosen start month ("YYYY-MM") to the current month.
-export function rangeMonths(range: Range, cy: number, cm: number, from: string): YM[] {
+// year; "Ab" runs from the chosen start month ("YYYY-MM") to the chosen end
+// month ("Bis", '' = current month), at most MAX_MONTHS ending with "Bis".
+export function rangeMonths(range: Range, cy: number, cm: number, from: string, to = ''): YM[] {
   if (range === 'year') return Array.from({ length: 12 }, (_, i) => ({ y: cy, m: i + 1 }));
-  let n: number;
+  let n: number, ey = cy, em = cm;
   if (range === 'from') {
+    const [ty, tm] = to.split('-').map(Number);
+    if (ty && tm) { ey = ty; em = tm; }
     const [fy, fm] = from.split('-').map(Number);
-    n = fy && fm ? (cy - fy) * 12 + (cm - fm) + 1 : 1;
+    n = fy && fm ? (ey - fy) * 12 + (em - fm) + 1 : 1;
+    if (n < 1 && fy && fm) { ey = fy; em = fm; } // "Bis" before "Ab": just the start month
     n = Math.max(1, Math.min(MAX_MONTHS, n));
   } else {
     n = Number(range);
   }
   const out: YM[] = [];
   for (let i = n - 1; i >= 0; i--) {
-    const d = new Date(cy, cm - 1 - i, 1);
+    const d = new Date(ey, em - 1 - i, 1);
     out.push({ y: d.getFullYear(), m: d.getMonth() + 1 });
   }
   return out;
@@ -66,11 +70,16 @@ export function monthState({ y, m }: YM, cy: number, cm: number): MonthState {
   return y < cy || (y === cy && m < cm) ? 'past' : y === cy && m === cm ? 'current' : 'future';
 }
 
-export function RangePicker({ range, setRange, from, setFrom, cy, isDark }: {
+export function RangePicker({ range, setRange, from, setFrom, to, setTo, cy, isDark }: {
   range: Range; setRange: (r: Range) => void;
   from: string; setFrom: (v: string) => void;
+  to: string; setTo: (v: string) => void;
   cy: number; isDark: boolean;
 }) {
+  const monthCls = `text-xs px-2 py-1 rounded border outline-none transition-colors ${
+    isDark ? 'bg-white/5 border-white/10 text-white focus:border-white/30 [color-scheme:dark]'
+           : 'bg-black/5 border-black/10 text-black focus:border-black/30'
+  }`;
   return (
     <div className="flex items-center gap-2">
       <div className={`flex rounded border overflow-hidden ${isDark ? 'border-white/10' : 'border-black/10'}`}>
@@ -86,12 +95,13 @@ export function RangePicker({ range, setRange, from, setFrom, cy, isDark }: {
         ))}
       </div>
       {range === 'from' && (
-        <input type="month" value={from} onChange={e => e.target.value && setFrom(e.target.value)}
-          title={`Startmonat (max. ${MAX_MONTHS} Monate)`}
-          className={`text-xs px-2 py-1 rounded border outline-none transition-colors ${
-            isDark ? 'bg-white/5 border-white/10 text-white focus:border-white/30 [color-scheme:dark]'
-                   : 'bg-black/5 border-black/10 text-black focus:border-black/30'
-          }`} />
+        <>
+          <input type="month" value={from} max={to} onChange={e => e.target.value && setFrom(e.target.value)}
+            title={`Startmonat (max. ${MAX_MONTHS} Monate)`} className={monthCls} />
+          <span className={`text-xs ${isDark ? 'text-white/40' : 'text-black/40'}`}>Bis</span>
+          <input type="month" value={to} min={from} onChange={e => e.target.value && setTo(e.target.value)}
+            title={`Endmonat (max. ${MAX_MONTHS} Monate)`} className={monthCls} />
+        </>
       )}
     </div>
   );

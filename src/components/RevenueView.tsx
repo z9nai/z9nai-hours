@@ -171,9 +171,10 @@ export default function RevenueView() {
   const cy = now.getFullYear(), cm = now.getMonth() + 1, today = now.getDate();
   const [range, setRange] = useState<Range>('6');
   const [from, setFrom] = useState(start ? start.slice(0, 7) : `${cy}-01`);
+  const [to, setTo] = useState(`${cy}-${String(cm).padStart(2, '0')}`);
   const [clientId, setClientId] = useState<string>('all');
 
-  const months = useMemo(() => rangeMonths(range, cy, cm, from), [range, cy, cm, from]);
+  const months = useMemo(() => rangeMonths(range, cy, cm, from, to), [range, cy, cm, from, to]);
   const stateOf = (ym: YM) => monthState(ym, cy, cm);
 
   // clientId → revenue per month (aligned to `months`); future months are not read.
@@ -290,7 +291,7 @@ export default function RevenueView() {
           Umsatz
         </h2>
         <div className="flex items-center gap-2 flex-wrap">
-          <RangePicker range={range} setRange={setRange} from={from} setFrom={setFrom} cy={cy} isDark={isDark} />
+          <RangePicker range={range} setRange={setRange} from={from} setFrom={setFrom} to={to} setTo={setTo} cy={cy} isDark={isDark} />
           <select value={clientId} onChange={e => setClientId(e.target.value)}
             className={`text-xs px-2 py-1.5 rounded border outline-none transition-colors ${selectCls}`}>
             <option value="all">Alle Kunden</option>
